@@ -32,6 +32,14 @@ test("Google sign-in keeps the GIS flow and offers the configured backend OAuth 
   assert.match(register, /redirectTo=\{safeReturnTo\(typeof window === "undefined" \? null/);
 });
 
+test("Google Identity Services initializes once and updates the active login/register callback", () => {
+  const button = read("components/auth/GoogleSignInButton.js");
+  assert.equal((button.match(/window\.google\.accounts\.id\.initialize\(/g) || []).length, 1);
+  assert.match(button, /state\.onCredential = handler/);
+  assert.match(button, /if \(state\.clientId === clientId\) return state/);
+  assert.match(button, /identityState\?\.onCredential === credentialHandler/);
+});
+
 test("Profile settings only expose current persisted preferences and existing account actions", () => {
   const settings = read("app/(app)/settings/page.js");
   assert.match(settings, /updateProfile\(\{ name: nextName \}\)/);

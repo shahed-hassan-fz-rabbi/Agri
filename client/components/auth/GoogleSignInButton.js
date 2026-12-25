@@ -5,6 +5,28 @@ import { fetchGoogleAuthStatus, getGoogleAuthEndpoint, verifyGoogleIdTokenDirect
 import { AUTH_RETURN_KEY, safeReturnTo } from "@/lib/access.js";
 
 const GIS_SCRIPT_URL = "https://accounts.google.com/gsi/client";
+const GOOGLE_IDENTITY_STATE_KEY = "__agroIntelligenceGoogleIdentityState";
+
+function getGoogleIdentityState() {
+  if (!window[GOOGLE_IDENTITY_STATE_KEY]) {
+    window[GOOGLE_IDENTITY_STATE_KEY] = { clientId: null, onCredential: null };
+  }
+  return window[GOOGLE_IDENTITY_STATE_KEY];
+}
+
+function initializeGoogleIdentity(clientId, handler) {
+  const state = getGoogleIdentityState();
+  state.onCredential = handler;
+  if (state.clientId === clientId) return state;
+
+  window.google.accounts.id.initialize({
+    client_id: clientId,
+    callback: (response) => state.onCredential?.(response),
+    cancel_on_tap_outside: true,
+  });
+  state.clientId = clientId;
+  return state;
+}
 
 export default function GoogleSignInButton({ onSuccess, onError, label = "Continue with Google", redirectLabel = "Try Google sign-in another way", redirectTo = "/dashboard" }) {
   const buttonRef = useRef(null);
@@ -27,6 +49,7 @@ export default function GoogleSignInButton({ onSuccess, onError, label = "Contin
     let onScriptError;
     let appendScript = false;
     let scriptLoadTimer;
+    let credentialHandler = null;
 
     const showError = (text) => {
       if (!active) return;
@@ -40,28 +63,25 @@ export default function GoogleSignInButton({ onSuccess, onError, label = "Contin
       if (!active || !buttonRef.current || !window.google?.accounts?.id) return;
       window.clearTimeout(scriptLoadTimer);
       try {
-        window.google.accounts.id.initialize({
-          client_id: clientId,
-          callback: async (response) => {
-            if (!response?.credential || !active) return;
-            setBusy(true);
-            setMessage("");
-            try {
-              const result = await verifyGoogleIdTokenDirect(response.credential);
-              if (!active) return;
-              if (!result.success) {
-                showError(result.error?.message || "Google sign-in failed. Please try again.");
-                return;
-              }
-              onSuccessRef.current?.(result.data?.user);
-            } catch {
-              showError("Could not reach the sign-in service. Please try again.");
-            } finally {
-              if (active) setBusy(false);
+        credentialHandler = async (response) => {
+          if (!response?.credential || !active) return;
+          setBusy(true);
+          setMessage("");
+          try {
+            const result = await verifyGoogleIdTokenDirect(response.credential);
+            if (!active) return;
+            if (!result.success) {
+              showError(result.error?.message || "Google sign-in failed. Please try again.");
+              return;
             }
-          },
-          cancel_on_tap_outside: true,
-        });
+            onSuccessRef.current?.(result.data?.user);
+          } catch {
+            showError("Could not reach the sign-in service. Please try again.");
+          } finally {
+            if (active) setBusy(false);
+          }
+        };
+        initializeGoogleIdentity(clientId, credentialHandler);
         window.google.accounts.id.renderButton(buttonRef.current, {
           type: "standard",
           theme: "outline",
@@ -125,6 +145,8 @@ export default function GoogleSignInButton({ onSuccess, onError, label = "Contin
         if (onScriptLoad) script.removeEventListener("load", onScriptLoad);
         if (onScriptError) script.removeEventListener("error", onScriptError);
       }
+      const identityState = window[GOOGLE_IDENTITY_STATE_KEY];
+      if (identityState?.onCredential === credentialHandler) identityState.onCredential = null;
     };
   }, []);
 
